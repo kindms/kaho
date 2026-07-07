@@ -159,7 +159,13 @@ async function join() {
     roomRef.child("meta").on("value", (s) => { meta = s.val(); route(); });
     roomRef.child("players/" + pid).on("value", (s) => {
       const v = s.val();
-      if (v) { myScore = v.score || 0; myLast = v.last || 0; }
+      if (v) {
+        myScore = v.score || 0;
+        myLast = v.last || 0;
+        // 「揭曉」和「我的分數」兩個訊號抵達順序不固定：
+        // 分數晚到時，重畫一次結果畫面，避免明明答對卻顯示 +0 分
+        if (meta && meta.status === "reveal" && meta.reveal) renderResult(meta.reveal);
+      }
     });
   } catch (e) {
     err.textContent = e.message || "連線失敗，請再試一次";
@@ -249,17 +255,22 @@ function answer(i) {
   show("view-wait");
 }
 
+let resultSoundQ = -1; // 這一題的音效播過了沒（重畫結果時不重播）
 function renderResult(reveal) {
   const correct = myChoice === reveal.correct;
+  const playSnd = resultSoundQ !== curQIndex;
+  resultSoundQ = curQIndex;
   if (myChoice < 0) {
     $("resultMark").innerHTML = '<div class="big-emoji">😴</div><div class="result-bad">沒有作答</div>';
   } else if (correct) {
     $("resultMark").innerHTML = '<div class="big-emoji">🎯</div><div class="result-ok">答對了！</div>';
-    beep(880, 0.12, "triangle", 0.06);
-    setTimeout(() => beep(1175, 0.18, "triangle", 0.06), 130);
+    if (playSnd) {
+      beep(880, 0.12, "triangle", 0.06);
+      setTimeout(() => beep(1175, 0.18, "triangle", 0.06), 130);
+    }
   } else {
     $("resultMark").innerHTML = '<div class="big-emoji">😅</div><div class="result-bad">答錯了</div>';
-    beep(220, 0.25, "sawtooth", 0.04);
+    if (playSnd) beep(220, 0.25, "sawtooth", 0.04);
   }
   $("resultPts").textContent = correct ? "+" + myLast + " 分" : "+0 分";
   $("resultTotal").textContent = "總分：" + myScore;

@@ -14,6 +14,21 @@
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 </head>
 <body>
+
+<!-- ================= 主持台密碼鎖 ================= -->
+<div id="gate" style="position:fixed;inset:0;background:var(--bg);z-index:1000;display:flex;align-items:center;justify-content:center;padding:20px">
+  <div class="card" style="max-width:360px;width:100%;display:flex;flex-direction:column;gap:12px;text-align:center">
+    <h2 style="font-size:1.5rem">🔒 QuizLive 主持台</h2>
+    <p style="color:var(--card-muted);font-weight:700;margin:0">請輸入管理密碼</p>
+    <input type="password" id="gatePass" autocomplete="current-password"
+           style="text-align:center;font-size:1.2rem;font-weight:900"
+           onkeydown="if(event.key==='Enter')unlockGate()">
+    <button class="btn btn-accent btn-big" onclick="unlockGate()">進入主持台</button>
+    <div id="gateErr" style="color:var(--bad);font-weight:900;min-height:1.3em"></div>
+    <a href="./" style="color:var(--card-muted);font-size:0.9rem">我是學生 → 回到加入頁面</a>
+  </div>
+</div>
+
 <div class="wrap">
 
   <div class="topbar">
@@ -128,6 +143,39 @@
 </div>
 
 <script>
+// ============================================================
+// 主持台密碼鎖（程式碼裡只存 SHA-256 雜湊，看原始碼推不回密碼）
+// 要改密碼：請 Claude 重新計算雜湊值替換 HOST_PASS_HASH
+// ============================================================
+const HOST_PASS_HASH = "2761b7ccf2da29941aa92fe1b9a8920bb2720cf478c22dd51b2741d8a39bee52";
+
+async function sha256hex(s) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(buf)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+async function unlockGate() {
+  try {
+    const hash = await sha256hex($("gatePass").value);
+    if (hash === HOST_PASS_HASH) {
+      localStorage.setItem("quizlive.hostkey", hash); // 這台裝置記住，下次免輸入
+      $("gate").remove();
+    } else {
+      $("gateErr").textContent = "密碼不對，再試一次";
+      $("gatePass").value = "";
+      $("gatePass").focus();
+    }
+  } catch (e) {
+    $("gateErr").textContent = "此瀏覽器不支援加密功能，請改用 Chrome / Edge";
+  }
+}
+
+if (localStorage.getItem("quizlive.hostkey") === HOST_PASS_HASH) {
+  $("gate").remove();
+} else {
+  setTimeout(() => { const g = $("gatePass"); if (g) g.focus(); }, 150);
+}
+
 // ============================================================
 // 題庫編輯器（localStorage 自動儲存）
 // ============================================================
@@ -436,6 +484,7 @@ let playersCache = {};
 let qIdx = -1;
 let answers = {};
 let revealDone = false;
+let revealScheduled = false;
 let timer = null;
 let deadline = 0;
 let lastTick = -1;
@@ -540,6 +589,7 @@ async function teardownRoom() {
 function askQuestion(i) {
   qIdx = i;
   revealDone = false;
+  revealScheduled = false;
   answers = {};
   hostState = "question";
   const q = gameQuestions[i];
@@ -585,7 +635,12 @@ function askQuestion(i) {
       lastTick = left;
       if (left <= 5 && left > 0) beep(1046, 0.06, "square", 0.03);
     }
-    if (leftMs <= 0) reveal();
+    if (leftMs <= 0 && !revealScheduled) {
+      revealScheduled = true;
+      clearInterval(timer);
+      // 時間到先不馬上結算：緩衝 0.9 秒，等最後一刻送出的答案透過網路抵達
+      setTimeout(reveal, 900);
+    }
   }, 200);
 
   beep(523, 0.12, "triangle", 0.05);
@@ -605,6 +660,11 @@ async function reveal() {
   revealDone = true;
   hostState = "reveal";
   clearInterval(timer);
+  // 結算前最後再抓一次完整答案清單，避免漏算監聽器還沒收到的答案
+  try {
+    const finalSnap = await R.child("answers/" + qIdx).get();
+    if (finalSnap.exists()) answers = finalSnap.val();
+  } catch (e) { /* 抓取失敗就用既有快取結算 */ }
   R.child("answers/" + qIdx).off();
 
   const q = gameQuestions[qIdx];
