@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-theme="classic">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>QuizLive 互動問答 — 加入遊戲</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+<script src="firebase-config.js"></script>
+<script src="common.js"></script>
+</head>
+<body>
+<div class="player-shell">
+
+  <!-- ========== 加入畫面 ========== -->
+  <div class="view active" id="view-join" style="flex:1">
+    <div class="player-center">
+      <div class="brand" style="font-size:2rem">Quiz<span class="dot">Live</span></div>
+      <div id="fbBanner" class="banner-warn" style="display:none">
+        ⚠️ 尚未設定 Firebase，無法連線。<br>
+        請主持人依照 <b>README.md</b> 完成設定。
+      </div>
+      <div class="card" style="width:100%;max-width:380px;display:flex;flex-direction:column;gap:12px">
+        <input type="text" id="inpPin" inputmode="numeric" maxlength="6" placeholder="遊戲 PIN 碼（6 位數字）"
+               style="text-align:center;font-size:1.4rem;font-weight:900;letter-spacing:0.2em">
+        <input type="text" id="inpName" maxlength="12" placeholder="你的暱稱" style="text-align:center;font-size:1.15rem;font-weight:700">
+        <button class="btn btn-accent btn-big" id="btnJoin" onclick="join()">加入遊戲！</button>
+        <div id="joinErr" style="color:var(--bad);font-weight:900;text-align:center;min-height:1.4em"></div>
+      </div>
+      <a href="host.html" style="color:var(--muted);font-weight:700">我是主持人 → 前往主持台</a>
+    </div>
+  </div>
+
+  <!-- ========== 等待開始 ========== -->
+  <div class="view" id="view-lobby" style="flex:1">
+    <div class="player-center">
+      <div class="big-emoji">🙌</div>
+      <h2 id="lobbyHello">你已加入！</h2>
+      <p style="color:var(--muted);font-weight:700">看大螢幕，等待主持人開始…</p>
+      <div class="badge" id="lobbyRoomInfo"></div>
+    </div>
+  </div>
+
+  <!-- ========== 作答中 ========== -->
+  <div class="view" id="view-question" style="flex:1">
+    <div class="my-status-bar">
+      <span id="qProgress"></span>
+      <span id="qTimeLeft"></span>
+    </div>
+    <div class="q-text" id="qTextP" style="font-size:1.15rem;padding:16px 18px;margin:6px 0 4px"></div>
+    <div class="player-grid" id="answerPad"></div>
+  </div>
+
+  <!-- ========== 已作答 / 時間到，等待揭曉 ========== -->
+  <div class="view" id="view-wait" style="flex:1">
+    <div class="player-center">
+      <div class="big-emoji" id="waitEmoji">🚀</div>
+      <h2 id="waitTitle">已送出答案！</h2>
+      <p style="color:var(--muted);font-weight:700">等待其他人作答…</p>
+    </div>
+  </div>
+
+  <!-- ========== 對錯結果 ========== -->
+  <div class="view" id="view-result" style="flex:1">
+    <div class="player-center">
+      <div id="resultMark"></div>
+      <div class="score-line" id="resultPts"></div>
+      <div class="badge" id="resultTotal"></div>
+      <p style="color:var(--muted);font-weight:700">看大螢幕，等待下一步…</p>
+    </div>
+  </div>
+
+  <!-- ========== 排名 ========== -->
+  <div class="view" id="view-board" style="flex:1">
+    <div class="player-center">
+      <div class="big-emoji" id="boardEmoji">🏆</div>
+      <h2 id="boardRank"></h2>
+      <div class="badge" id="boardScore"></div>
+      <p style="color:var(--muted);font-weight:700">繼續加油！</p>
+    </div>
+  </div>
+
+  <!-- ========== 遊戲結束 ========== -->
+  <div class="view" id="view-final" style="flex:1">
+    <div class="player-center">
+      <div class="big-emoji" id="finalEmoji">🎉</div>
+      <h2 id="finalRank"></h2>
+      <div class="badge" id="finalScore"></div>
+      <p style="color:var(--muted);font-weight:700">感謝參與！</p>
+      <button class="btn" onclick="location.href=location.pathname">回到首頁</button>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ============================================================
+// 學生端邏輯
+// ============================================================
+let pid = localStorage.getItem("quizlive.pid");
+if (!pid) {
+  pid = "p" + Math.random().toString(36).slice(2, 10);
+  localStorage.setItem("quizlive.pid", pid);
+}
+
+let roomRef = null;
+let meta = null;
+let myName = "";
+let myScore = 0;
+let myLast = 0;
+let curQIndex = -1;       // 目前看到的題號
+let answered = false;
+let myChoice = -1;
+let qReceivedAt = 0;
+let cdTimer = null;
+
+// 從網址帶入 PIN（掃 QR Code 進來）
+const urlPin = new URLSearchParams(location.search).get("pin");
+if (urlPin) $("inpPin").value = urlPin;
+$("inpName").value = localStorage.getItem("quizlive.name") || "";
+
+if (!firebaseReady()) {
+  $("fbBanner").style.display = "block";
+  $("btnJoin").disabled = true;
+}
+
+async function join() {
+  const pin = $("inpPin").value.trim();
+  const name = $("inpName").value.trim();
+  const err = $("joinErr");
+  err.textContent = "";
+  if (!/^\d{6}$/.test(pin)) { err.textContent = "請輸入 6 位數字 PIN 碼"; return; }
+  if (!name) { err.textContent = "請輸入暱稱"; return; }
+
+  $("btnJoin").disabled = true;
+  $("btnJoin").textContent = "連線中…";
+  try {
+    const ref = db().ref("rooms/" + pin);
+    const snap = await ref.child("meta").get();
+    if (!snap.exists()) { throw new Error("找不到這個房間，請確認 PIN 碼"); }
+    const m = snap.val();
+    if (m.status === "ended") { throw new Error("這場遊戲已經結束囉"); }
+
+    // 若同一支手機重連，保留原本分數
+    const old = await ref.child("players/" + pid).get();
+    const score = old.exists() ? old.val().score || 0 : 0;
+    await ref.child("players/" + pid).set({
+      name, score,
+      joinedAt: firebase.database.ServerValue.TIMESTAMP,
+    });
+
+    myName = name;
+    localStorage.setItem("quizlive.name", name);
+    roomRef = ref;
+
+    roomRef.child("meta").on("value", (s) => { meta = s.val(); route(); });
+    roomRef.child("players/" + pid).on("value", (s) => {
+      const v = s.val();
+      if (v) { myScore = v.score || 0; myLast = v.last || 0; }
+    });
+  } catch (e) {
+    err.textContent = e.message || "連線失敗，請再試一次";
+    $("btnJoin").disabled = false;
+    $("btnJoin").textContent = "加入遊戲！";
+  }
+}
+
+function route() {
+  if (!meta) return;
+  applyTheme(meta.theme);
+
+  if (meta.status === "lobby") {
+    $("lobbyHello").textContent = myName + "，你已加入！";
+    $("lobbyRoomInfo").textContent = (meta.title || "問答遊戲") + "・共 " + (meta.total || "?") + " 題";
+    show("view-lobby");
+
+  } else if (meta.status === "question" && meta.q) {
+    if (meta.q.index !== curQIndex) {
+      // 新題目來了
+      curQIndex = meta.q.index;
+      answered = false;
+      myChoice = -1;
+      qReceivedAt = Date.now();
+      renderQuestion(meta.q);
+    }
+    if (!answered) show("view-question");
+
+  } else if (meta.status === "reveal" && meta.reveal) {
+    clearInterval(cdTimer);
+    renderResult(meta.reveal);
+
+  } else if (meta.status === "board") {
+    renderMyRank(false);
+
+  } else if (meta.status === "ended") {
+    clearInterval(cdTimer);
+    renderMyRank(true);
+  }
+}
+
+function renderQuestion(q) {
+  $("qProgress").textContent = "第 " + (q.index + 1) + " / " + q.total + " 題";
+  $("qTextP").textContent = q.text;
+
+  const pad = $("answerPad");
+  pad.innerHTML = "";
+  (q.opts || []).forEach((opt, i) => {
+    if (!opt) return;
+    const b = document.createElement("button");
+    b.className = "answer-tile a" + i;
+    b.innerHTML = '<span class="shape">' + SHAPES[i] + '</span><span>' + esc(opt) + "</span>";
+    b.onclick = () => answer(i);
+    pad.appendChild(b);
+  });
+
+  // 本地倒數
+  const deadline = qReceivedAt + q.time * 1000;
+  clearInterval(cdTimer);
+  cdTimer = setInterval(() => {
+    const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+    $("qTimeLeft").textContent = "⏱ " + left + " 秒";
+    if (left <= 0) {
+      clearInterval(cdTimer);
+      if (!answered) {
+        answered = true;
+        $("waitEmoji").textContent = "⏰";
+        $("waitTitle").textContent = "時間到！";
+        show("view-wait");
+      }
+    }
+  }, 250);
+  show("view-question");
+}
+
+function answer(i) {
+  if (answered || !roomRef) return;
+  answered = true;
+  myChoice = i;
+  beep(660, 0.1, "square", 0.04);
+  roomRef.child("answers/" + curQIndex + "/" + pid).set({
+    choice: i,
+    t: Date.now() - qReceivedAt,
+  });
+  $("waitEmoji").textContent = "🚀";
+  $("waitTitle").textContent = "已送出答案！";
+  show("view-wait");
+}
+
+function renderResult(reveal) {
+  const correct = myChoice === reveal.correct;
+  if (myChoice < 0) {
+    $("resultMark").innerHTML = '<div class="big-emoji">😴</div><div class="result-bad">沒有作答</div>';
+  } else if (correct) {
+    $("resultMark").innerHTML = '<div class="big-emoji">🎯</div><div class="result-ok">答對了！</div>';
+    beep(880, 0.12, "triangle", 0.06);
+    setTimeout(() => beep(1175, 0.18, "triangle", 0.06), 130);
+  } else {
+    $("resultMark").innerHTML = '<div class="big-emoji">😅</div><div class="result-bad">答錯了</div>';
+    beep(220, 0.25, "sawtooth", 0.04);
+  }
+  $("resultPts").textContent = correct ? "+" + myLast + " 分" : "+0 分";
+  $("resultTotal").textContent = "總分：" + myScore;
+  show("view-result");
+}
+
+async function renderMyRank(isFinal) {
+  let rank = "-", n = 0;
+  try {
+    const snap = await roomRef.child("players").get();
+    const all = Object.entries(snap.val() || {})
+      .map(([id, p]) => ({ id, score: p.score || 0 }))
+      .sort((a, b) => b.score - a.score);
+    n = all.length;
+    rank = all.findIndex((p) => p.id === pid) + 1;
+  } catch (e) { /* 讀取失敗就只顯示分數 */ }
+
+  if (isFinal) {
+    const medal = rank === 1 ? "🥇" : rank === 2 ? "🥈" : rank === 3 ? "🥉" : "🎉";
+    $("finalEmoji").textContent = medal;
+    $("finalRank").textContent = myName + "，你是第 " + rank + " 名！";
+    $("finalScore").textContent = "最終得分：" + myScore + " 分（共 " + n + " 人）";
+    if (rank >= 1 && rank <= 3) dropConfetti();
+    show("view-final");
+  } else {
+    $("boardEmoji").textContent = rank === 1 ? "👑" : "🏆";
+    $("boardRank").textContent = "目前第 " + rank + " 名";
+    $("boardScore").textContent = "總分：" + myScore + "（共 " + n + " 人）";
+    show("view-board");
+  }
+}
+</script>
+</body>
+</html>

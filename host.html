@@ -1,0 +1,743 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-theme="classic">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>QuizLive 互動問答 — 主持台</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+<script src="firebase-config.js"></script>
+<script src="common.js"></script>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="topbar">
+    <div class="brand">Quiz<span class="dot">Live</span> 主持台</div>
+    <div class="spacer"></div>
+    <span class="badge">🎨 主題</span>
+    <select id="selTheme" style="width:auto" onchange="changeTheme(this.value)"></select>
+    <button class="btn btn-sm" id="btnMute" onclick="toggleMute(this)">🔊 音效開</button>
+  </div>
+
+  <!-- ================= 題目編輯器 ================= -->
+  <div class="view active" id="view-setup">
+    <div id="fbBanner" class="banner-warn" style="display:none">
+      ⚠️ <b>尚未設定 Firebase</b>：題目可以先編（存在這台電腦的瀏覽器裡），但要開房間讓學生連進來，
+      需要先照 <b>README.md</b> 的步驟申請免費 Firebase 並貼上設定（約 10 分鐘，一次搞定終身使用）。
+    </div>
+
+    <div class="editor-head">
+      <input type="text" id="inpTitle" placeholder="測驗標題（例如：創世記大挑戰）">
+      <button class="btn btn-accent btn-big" onclick="startGame()">▶ 開始遊戲</button>
+    </div>
+
+    <div id="qList"></div>
+
+    <div class="toolbar">
+      <button class="btn" onclick="addQuestion()">➕ 新增題目</button>
+      <button class="btn" onclick="$('fileExcel').click()">📊 匯入 Excel</button>
+      <button class="btn" onclick="downloadTemplate()">📄 下載 Excel 範本</button>
+      <input type="file" id="fileExcel" accept=".xlsx,.xls,.csv" style="display:none" onchange="importExcel(this)">
+      <div class="spacer"></div>
+      <button class="btn btn-sm" onclick="exportJSON()">📤 匯出題庫</button>
+      <button class="btn btn-sm" onclick="$('fileImport').click()">📥 匯入題庫</button>
+      <input type="file" id="fileImport" accept=".json" style="display:none" onchange="importJSON(this)">
+      <button class="btn btn-sm btn-danger" onclick="resetQuiz()">🗑 清空重來</button>
+    </div>
+    <p style="color:var(--muted);font-size:0.88rem">
+      💡 題目會自動儲存在這台電腦的瀏覽器裡。換電腦時請用「匯出題庫」帶走 JSON 檔。<br>
+      📊 想用 Excel 大量出題：先「下載 Excel 範本」照格式填（或請 AI 照範本出題），再按「匯入 Excel」。
+    </p>
+  </div>
+
+  <!-- ================= 大廳（等待加入） ================= -->
+  <div class="view" id="view-lobby">
+    <div style="text-align:center;margin-top:10px">
+      <h2 id="lobbyTitle" style="font-size:1.6rem"></h2>
+      <p style="color:var(--muted);font-weight:700">手機掃描 QR Code，或輸入網址與 PIN 碼加入</p>
+      <div class="lobby-grid">
+        <div class="qr-box"><img id="qrImg" alt="QR Code"></div>
+        <div>
+          <div style="color:var(--muted);font-weight:900;margin-bottom:6px">遊戲 PIN 碼</div>
+          <div class="pin-big" id="pinBig"></div>
+        </div>
+      </div>
+      <div class="join-url" id="joinUrl"></div>
+      <h3 style="margin-top:26px">已加入 <span id="playerCount" style="color:var(--accent)">0</span> 人</h3>
+      <div class="chips" id="playerChips"></div>
+      <div style="margin-top:22px;display:flex;gap:12px;justify-content:center;flex-wrap:wrap">
+        <button class="btn btn-accent btn-big" id="btnStart" onclick="askQuestion(0)" disabled>🚀 開始出題</button>
+        <button class="btn" onclick="cancelRoom()">取消房間</button>
+      </div>
+      <p id="startHint" style="color:var(--muted);font-weight:700;margin-top:10px">
+        ⬆ 至少要有 1 位學生加入，才能開始出題
+      </p>
+    </div>
+  </div>
+
+  <!-- ================= 出題中 ================= -->
+  <div class="view" id="view-question">
+    <div class="q-header">
+      <span class="badge" id="qNo"></span>
+      <div class="timer-num" id="timerNum"></div>
+      <div class="timer-track"><div class="timer-fill" id="timerFill"></div></div>
+      <span class="answered-count"><span id="ansCount">0</span> / <span id="ansTotal">0</span> 人已作答</span>
+    </div>
+    <div class="q-text" id="qTextH"></div>
+    <div class="answer-grid" id="qOptsH"></div>
+    <div style="text-align:center;margin-top:18px">
+      <button class="btn" onclick="reveal()">⏹ 提前結束作答</button>
+    </div>
+  </div>
+
+  <!-- ================= 揭曉答案 ================= -->
+  <div class="view" id="view-reveal">
+    <div class="q-text" id="rvText" style="font-size:clamp(1.2rem,2.4vw,1.7rem)"></div>
+    <div class="bars" id="rvBars"></div>
+    <div class="answer-grid" id="rvOpts" style="margin-top:14px"></div>
+    <div style="text-align:center;margin-top:20px">
+      <button class="btn btn-accent btn-big" onclick="showBoard()">🏆 看排行榜</button>
+    </div>
+  </div>
+
+  <!-- ================= 排行榜 ================= -->
+  <div class="view" id="view-board">
+    <h2 style="text-align:center;margin:10px 0 18px">🏆 排行榜</h2>
+    <div class="board" id="boardList"></div>
+    <div style="text-align:center;margin-top:22px">
+      <button class="btn btn-accent btn-big" id="btnNext" onclick="nextStep()"></button>
+    </div>
+  </div>
+
+  <!-- ================= 最終結果 ================= -->
+  <div class="view" id="view-final">
+    <h2 style="text-align:center;margin:10px 0">🎊 最終結果 🎊</h2>
+    <div class="podium" id="podium"></div>
+    <div class="board" id="finalList" style="margin-top:20px"></div>
+    <div style="text-align:center;margin-top:24px;display:flex;gap:12px;justify-content:center;flex-wrap:wrap">
+      <button class="btn btn-accent" onclick="playAgain()">🔁 同一批人再玩一次</button>
+      <button class="btn" onclick="endAndClean()">✅ 結束並清除房間資料</button>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ============================================================
+// 題庫編輯器（localStorage 自動儲存）
+// ============================================================
+const LS_QUIZ = "quizlive.quiz";
+const LS_THEME = "quizlive.theme";
+const TIME_OPTIONS = [5, 10, 15, 20, 30, 60];
+
+function sampleQuiz() {
+  return {
+    title: "聖經常識大挑戰（示範）",
+    questions: [
+      { text: "耶穌在哪個城市出生？", opts: ["拿撒勒", "伯利恆", "耶路撒冷", "迦百農"], correct: 1, time: 20 },
+      { text: "大衛用什麼武器打敗歌利亞？", opts: ["刀劍", "長矛", "甩石機弦", "弓箭"], correct: 2, time: 20 },
+      { text: "挪亞方舟上，挪亞一家總共幾個人？", opts: ["4 人", "6 人", "8 人", "10 人"], correct: 2, time: 15 },
+      { text: "「愛是恆久忍耐，又有恩慈」出自哪卷書？", opts: ["羅馬書", "哥林多前書", "以弗所書", "腓立比書"], correct: 1, time: 20 },
+      { text: "五餅二魚的神蹟，大約餵飽了多少男人？", opts: ["一千", "三千", "五千", "一萬"], correct: 2, time: 15 },
+    ],
+  };
+}
+
+function blankQuestion() {
+  return { text: "", opts: ["", "", "", ""], correct: 0, time: 20 };
+}
+
+let quiz = loadQuiz();
+
+function loadQuiz() {
+  try {
+    const raw = localStorage.getItem(LS_QUIZ);
+    if (raw) {
+      const q = JSON.parse(raw);
+      if (q && Array.isArray(q.questions)) return q;
+    }
+  } catch (e) { /* 壞資料就重來 */ }
+  return sampleQuiz();
+}
+
+function saveQuiz() {
+  localStorage.setItem(LS_QUIZ, JSON.stringify(quiz));
+}
+
+function renderEditor() {
+  $("inpTitle").value = quiz.title || "";
+  const list = $("qList");
+  list.innerHTML = "";
+  quiz.questions.forEach((q, i) => list.appendChild(buildQCard(q, i)));
+}
+
+function buildQCard(q, i) {
+  const det = document.createElement("details");
+  det.className = "q-card";
+  det.innerHTML = `
+    <summary>
+      <span class="q-no">${i + 1}</span>
+      <span class="q-title"></span>
+      <span class="q-meta">${q.time} 秒</span>
+    </summary>
+    <div class="q-body">
+      <textarea rows="2" placeholder="題目文字" class="f-text"></textarea>
+      ${[0, 1, 2, 3].map((j) => `
+        <div class="opt-row o${j}">
+          <span class="opt-dot">${SHAPES[j]}</span>
+          <input type="text" class="f-opt" data-j="${j}" placeholder="選項 ${j + 1}${j >= 2 ? "（可留空）" : ""}">
+          <label class="correct-pick"><input type="radio" name="correct-${i}" class="f-correct" data-j="${j}">正解</label>
+        </div>`).join("")}
+      <div class="q-tools">
+        <label>作答秒數</label>
+        <select class="f-time">${TIME_OPTIONS.map((t) => `<option value="${t}">${t} 秒</option>`).join("")}</select>
+        <div class="spacer"></div>
+        <button class="btn btn-sm f-up">⬆</button>
+        <button class="btn btn-sm f-down">⬇</button>
+        <button class="btn btn-sm btn-danger f-del">刪除</button>
+      </div>
+    </div>`;
+
+  const titleSpan = det.querySelector(".q-title");
+  const refreshTitle = () => {
+    titleSpan.textContent = q.text.trim() || "（尚未填寫題目）";
+    det.querySelector(".q-meta").textContent = q.time + " 秒";
+  };
+  refreshTitle();
+
+  const ta = det.querySelector(".f-text");
+  ta.value = q.text;
+  ta.addEventListener("input", () => { q.text = ta.value; refreshTitle(); saveQuiz(); });
+
+  det.querySelectorAll(".f-opt").forEach((inp) => {
+    const j = +inp.dataset.j;
+    inp.value = q.opts[j] || "";
+    inp.addEventListener("input", () => { q.opts[j] = inp.value; saveQuiz(); });
+  });
+
+  det.querySelectorAll(".f-correct").forEach((r) => {
+    const j = +r.dataset.j;
+    r.checked = q.correct === j;
+    r.addEventListener("change", () => { q.correct = j; saveQuiz(); });
+  });
+
+  const sel = det.querySelector(".f-time");
+  sel.value = String(q.time);
+  sel.addEventListener("change", () => { q.time = +sel.value; refreshTitle(); saveQuiz(); });
+
+  det.querySelector(".f-up").onclick = () => moveQuestion(i, -1);
+  det.querySelector(".f-down").onclick = () => moveQuestion(i, 1);
+  det.querySelector(".f-del").onclick = () => {
+    if (quiz.questions.length <= 1) { alert("至少要保留一題"); return; }
+    if (confirm("確定刪除第 " + (i + 1) + " 題？")) {
+      quiz.questions.splice(i, 1);
+      saveQuiz();
+      renderEditor();
+    }
+  };
+  return det;
+}
+
+function addQuestion() {
+  quiz.questions.push(blankQuestion());
+  saveQuiz();
+  renderEditor();
+  const cards = document.querySelectorAll(".q-card");
+  const last = cards[cards.length - 1];
+  last.open = true;
+  last.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+function moveQuestion(i, dir) {
+  const j = i + dir;
+  if (j < 0 || j >= quiz.questions.length) return;
+  [quiz.questions[i], quiz.questions[j]] = [quiz.questions[j], quiz.questions[i]];
+  saveQuiz();
+  renderEditor();
+}
+
+function resetQuiz() {
+  if (!confirm("確定清空所有題目、回到示範題庫？（建議先匯出備份）")) return;
+  quiz = sampleQuiz();
+  saveQuiz();
+  renderEditor();
+}
+
+function exportJSON() {
+  const blob = new Blob([JSON.stringify(quiz, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = (quiz.title || "quizlive") + ".json";
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function importJSON(inp) {
+  const file = inp.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const q = JSON.parse(reader.result);
+      if (!q || !Array.isArray(q.questions) || !q.questions.length) throw new Error();
+      quiz = q;
+      saveQuiz();
+      renderEditor();
+      alert("匯入成功！共 " + q.questions.length + " 題");
+    } catch (e) {
+      alert("匯入失敗：檔案格式不正確");
+    }
+  };
+  reader.readAsText(file);
+  inp.value = "";
+}
+
+// ---------- Excel 匯入 / 範本 ----------
+// 範本欄位：題目 | 選項1 | 選項2 | 選項3 | 選項4 | 正解 | 秒數
+function parseCorrect(val, opts) {
+  if (val == null) return -1;
+  const s = String(val).trim();
+  if (/^[1-4]$/.test(s)) return +s - 1;                       // 填 1~4
+  const letters = { A: 0, B: 1, C: 2, D: 3 };
+  if (s.toUpperCase() in letters) return letters[s.toUpperCase()]; // 填 A~D
+  return opts.findIndex((o) => o && o.trim() === s);          // 直接填正解文字
+}
+
+function parseWorkbook(wb) {
+  // 在所有工作表中找出含「題目」標題列的那一張
+  let aoa = null, hIdx = -1;
+  for (const name of wb.SheetNames) {
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: "" });
+    const idx = rows.findIndex((r) => r.some((c) => String(c).trim() === "題目"));
+    if (idx >= 0) { aoa = rows; hIdx = idx; break; }
+  }
+  if (!aoa) throw new Error('找不到「題目」欄位。第一列必須有：題目、選項1～選項4、正解、秒數（可按「下載 Excel 範本」取得格式）');
+
+  const header = aoa[hIdx].map((c) => String(c).replace(/\s/g, ""));
+  const col = (n) => header.indexOf(n);
+  const ci = {
+    text: col("題目"),
+    opts: [col("選項1"), col("選項2"), col("選項3"), col("選項4")],
+    correct: col("正解"),
+    time: col("秒數"),
+  };
+  if (ci.opts[0] < 0 || ci.opts[1] < 0 || ci.correct < 0) {
+    throw new Error("缺少必要欄位：至少要有「選項1」「選項2」「正解」");
+  }
+
+  const qs = [];
+  let skipped = 0;
+  for (const r of aoa.slice(hIdx + 1)) {
+    const text = String(r[ci.text] ?? "").trim();
+    if (!text) continue; // 空白列直接略過
+    const opts = ci.opts.map((j) => (j >= 0 ? String(r[j] ?? "").trim() : ""));
+    const correct = parseCorrect(r[ci.correct], opts);
+    if (opts.filter(Boolean).length < 2 || correct < 0 || !opts[correct]) { skipped++; continue; }
+    const rawT = parseFloat(r[ci.time]);
+    const time = isNaN(rawT)
+      ? 20
+      : TIME_OPTIONS.reduce((a, b) => (Math.abs(b - rawT) < Math.abs(a - rawT) ? b : a));
+    qs.push({ text, opts, correct, time });
+  }
+  return { qs, skipped };
+}
+
+function importExcel(inp) {
+  const file = inp.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const wb = XLSX.read(reader.result, { type: "array" });
+      const { qs, skipped } = parseWorkbook(wb);
+      if (!qs.length) throw new Error("沒有讀到有效題目" + (skipped ? `（${skipped} 題格式不完整：缺選項、或正解對不上）` : ""));
+      const replace = confirm(
+        `讀到 ${qs.length} 題${skipped ? `（另有 ${skipped} 題格式不完整已跳過）` : ""}。\n\n` +
+        "按「確定」→ 取代現有題庫\n按「取消」→ 加在現有題目後面"
+      );
+      if (replace) {
+        quiz.questions = qs;
+        quiz.title = file.name.replace(/\.(xlsx|xls|csv)$/i, "");
+      } else {
+        quiz.questions.push(...qs);
+      }
+      saveQuiz();
+      renderEditor();
+      alert("匯入完成！目前題庫共 " + quiz.questions.length + " 題");
+    } catch (e) {
+      alert("匯入失敗：" + (e.message || "檔案格式不正確"));
+    }
+  };
+  reader.readAsArrayBuffer(file);
+  inp.value = "";
+}
+
+function downloadTemplate() {
+  const data = [
+    ["題目", "選項1", "選項2", "選項3", "選項4", "正解", "秒數"],
+    ["耶穌在哪個城市出生？", "拿撒勒", "伯利恆", "耶路撒冷", "迦百農", 2, 20],
+    ["大衛用什麼武器打敗歌利亞？", "刀劍", "長矛", "甩石機弦", "弓箭", 3, 20],
+    ["「愛是恆久忍耐」出自哪卷書？（示範：選項4留空＝三選一）", "羅馬書", "哥林多前書", "以弗所書", "", 2, 15],
+  ];
+  const ws = XLSX.utils.aoa_to_sheet(data);
+  ws["!cols"] = [{ wch: 45 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 6 }, { wch: 6 }];
+  const help = XLSX.utils.aoa_to_sheet([
+    ["QuizLive 出題範本說明"],
+    [""],
+    ["1. 「題目」工作表的第一列標題請勿更動，從第二列開始填題"],
+    ["2. 正解：填 1、2、3、4（也可以填 A/B/C/D，或直接填正解的文字）"],
+    ["3. 秒數：5 / 10 / 15 / 20 / 30 / 60，留空預設 20 秒"],
+    ["4. 想出三選一或二選一：把選項3、選項4留空即可"],
+    ["5. 填完存檔，回到 QuizLive 主持台按「📊 匯入 Excel」"],
+  ]);
+  help["!cols"] = [{ wch: 60 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "題目");
+  XLSX.utils.book_append_sheet(wb, help, "說明");
+  XLSX.writeFile(wb, "QuizLive出題範本.xlsx");
+}
+
+$("inpTitle").addEventListener("input", () => { quiz.title = $("inpTitle").value; saveQuiz(); });
+
+// ---------- 主題 ----------
+const selTheme = $("selTheme");
+Object.entries(THEMES).forEach(([k, name]) => {
+  const o = document.createElement("option");
+  o.value = k;
+  o.textContent = name;
+  selTheme.appendChild(o);
+});
+let currentTheme = localStorage.getItem(LS_THEME) || "classic";
+selTheme.value = currentTheme;
+applyTheme(currentTheme);
+
+function changeTheme(t) {
+  currentTheme = t;
+  localStorage.setItem(LS_THEME, t);
+  applyTheme(t);
+  // 遊戲進行中也同步給所有學生
+  if (R) R.child("meta/theme").set(t);
+}
+
+if (sndMuted) $("btnMute").textContent = "🔇 音效關";
+if (!firebaseReady()) $("fbBanner").style.display = "block";
+
+// ============================================================
+// 遊戲主持
+// ============================================================
+let R = null;              // 房間 reference
+let pin = null;
+let playersCache = {};
+let qIdx = -1;
+let answers = {};
+let revealDone = false;
+let timer = null;
+let deadline = 0;
+let lastTick = -1;
+let gameQuestions = [];    // 開局時固定下來的有效題目
+let hostState = "setup";
+
+function activeQuestions() {
+  return quiz.questions.filter(
+    (q) => q.text.trim() && q.opts.filter((o) => o && o.trim()).length >= 2 && (q.opts[q.correct] || "").trim()
+  );
+}
+
+async function startGame() {
+  if (!firebaseReady()) {
+    $("fbBanner").style.display = "block";
+    $("fbBanner").scrollIntoView({ behavior: "smooth" });
+    return;
+  }
+  const qs = activeQuestions();
+  if (!qs.length) {
+    alert("還沒有可用的題目。每題至少要有：題目文字、兩個選項、而且正解選項不能是空白。");
+    return;
+  }
+  const skipped = quiz.questions.length - qs.length;
+  if (skipped > 0 && !confirm("有 " + skipped + " 題內容不完整會被跳過（缺題目文字、選項不足、或正解是空白選項）。\n仍要開始嗎？")) {
+    return;
+  }
+  gameQuestions = JSON.parse(JSON.stringify(qs));
+
+  // 產生不重複的 6 位數 PIN
+  for (let tries = 0; tries < 8; tries++) {
+    const p = String(Math.floor(100000 + Math.random() * 900000));
+    const exists = (await db().ref("rooms/" + p + "/meta").get()).exists();
+    if (!exists) { pin = p; break; }
+  }
+  if (!pin) { alert("建立房間失敗，請再試一次"); return; }
+
+  R = db().ref("rooms/" + pin);
+  await R.set({
+    meta: {
+      status: "lobby",
+      theme: currentTheme,
+      title: quiz.title || "問答遊戲",
+      total: gameQuestions.length,
+      createdAt: firebase.database.ServerValue.TIMESTAMP,
+    },
+  });
+
+  R.child("players").on("value", (s) => {
+    playersCache = s.val() || {};
+    renderLobbyPlayers();
+    if (hostState === "question") {
+      $("ansTotal").textContent = Object.keys(playersCache).length;
+      checkAllAnswered();
+    }
+  });
+
+  hostState = "lobby";
+  renderLobby();
+  show("view-lobby");
+}
+
+function renderLobby() {
+  $("lobbyTitle").textContent = quiz.title || "問答遊戲";
+  $("pinBig").textContent = pin;
+  // 用資料夾根路徑（index.html 為預設頁），避免部分伺服器重導向時把 ?pin 參數丟掉
+  const joinUrl = new URL(".", location.href).href + "?pin=" + pin;
+  $("joinUrl").textContent = joinUrl;
+  if (location.protocol === "file:") {
+    $("joinUrl").textContent = "（放上網路後，這裡會顯示可掃描的加入網址）";
+    $("qrImg").alt = "上線後才能掃碼";
+  } else {
+    $("qrImg").src = "https://api.qrserver.com/v1/create-qr-code/?size=440x440&margin=8&data=" + encodeURIComponent(joinUrl);
+  }
+  renderLobbyPlayers();
+}
+
+function renderLobbyPlayers() {
+  const names = Object.values(playersCache).map((p) => p.name);
+  $("playerCount").textContent = names.length;
+  $("playerChips").innerHTML = names.map((n) => '<span class="chip">' + esc(n) + "</span>").join("");
+  $("btnStart").disabled = names.length === 0;
+  $("startHint").style.display = names.length === 0 ? "" : "none";
+}
+
+async function cancelRoom() {
+  if (!confirm("取消這個房間？學生會被中斷連線。")) return;
+  await teardownRoom();
+  location.reload();
+}
+
+async function teardownRoom() {
+  if (R) {
+    R.child("players").off();
+    if (qIdx >= 0) R.child("answers/" + qIdx).off();
+    await R.remove().catch(() => {});
+  }
+  R = null;
+}
+
+// ---------- 出題 ----------
+function askQuestion(i) {
+  qIdx = i;
+  revealDone = false;
+  answers = {};
+  hostState = "question";
+  const q = gameQuestions[i];
+
+  R.child("answers/" + i).on("value", (s) => {
+    answers = s.val() || {};
+    $("ansCount").textContent = Object.keys(answers).length;
+    checkAllAnswered();
+  });
+
+  R.child("meta").update({
+    status: "question",
+    reveal: null,
+    q: { index: i, total: gameQuestions.length, text: q.text, opts: q.opts, time: q.time },
+  });
+
+  // 主持人畫面
+  $("qNo").textContent = "第 " + (i + 1) + " / " + gameQuestions.length + " 題";
+  $("qTextH").textContent = q.text;
+  $("ansCount").textContent = "0";
+  $("ansTotal").textContent = Object.keys(playersCache).length;
+  const grid = $("qOptsH");
+  grid.innerHTML = "";
+  q.opts.forEach((opt, j) => {
+    if (!opt || !opt.trim()) return;
+    const d = document.createElement("div");
+    d.className = "answer-tile a" + j;
+    d.innerHTML = '<span class="shape">' + SHAPES[j] + '</span><span>' + esc(opt) + "</span>";
+    grid.appendChild(d);
+  });
+
+  // 倒數
+  deadline = Date.now() + q.time * 1000;
+  lastTick = -1;
+  clearInterval(timer);
+  timer = setInterval(() => {
+    const leftMs = Math.max(0, deadline - Date.now());
+    const left = Math.ceil(leftMs / 1000);
+    $("timerNum").textContent = left;
+    $("timerNum").classList.toggle("urgent", left <= 5 && left > 0);
+    $("timerFill").style.width = (leftMs / (q.time * 1000)) * 100 + "%";
+    if (left !== lastTick) {
+      lastTick = left;
+      if (left <= 5 && left > 0) beep(1046, 0.06, "square", 0.03);
+    }
+    if (leftMs <= 0) reveal();
+  }, 200);
+
+  beep(523, 0.12, "triangle", 0.05);
+  show("view-question");
+}
+
+function checkAllAnswered() {
+  const n = Object.keys(playersCache).length;
+  if (hostState === "question" && !revealDone && n > 0 && Object.keys(answers).length >= n) {
+    setTimeout(reveal, 500); // 給最後一位一點視覺緩衝
+  }
+}
+
+// ---------- 揭曉與計分 ----------
+async function reveal() {
+  if (revealDone) return;
+  revealDone = true;
+  hostState = "reveal";
+  clearInterval(timer);
+  R.child("answers/" + qIdx).off();
+
+  const q = gameQuestions[qIdx];
+  const T = q.time * 1000;
+  const counts = [0, 0, 0, 0];
+  const updates = {};
+
+  for (const [pidKey, a] of Object.entries(answers)) {
+    if (a.choice >= 0 && a.choice <= 3) counts[a.choice]++;
+    if (a.choice === q.correct) {
+      // 答對：越快分數越高（500 ~ 1000 分）
+      const t = Math.min(Math.max(a.t || T, 0), T);
+      const pts = Math.round(500 + 500 * (1 - t / T));
+      updates["players/" + pidKey + "/score"] = (playersCache[pidKey]?.score || 0) + pts;
+      updates["players/" + pidKey + "/last"] = pts;
+    } else {
+      updates["players/" + pidKey + "/last"] = 0;
+    }
+  }
+  for (const pidKey of Object.keys(playersCache)) {
+    if (!(pidKey in answers)) updates["players/" + pidKey + "/last"] = 0;
+  }
+  updates["meta/status"] = "reveal";
+  updates["meta/reveal"] = { correct: q.correct, counts };
+  await R.update(updates);
+
+  renderReveal(q, counts);
+  fanfare();
+  show("view-reveal");
+}
+
+function renderReveal(q, counts) {
+  $("rvText").textContent = q.text;
+  const maxC = Math.max(1, ...counts);
+  $("rvBars").innerHTML = q.opts.map((opt, j) => {
+    if (!opt || !opt.trim()) return "";
+    const h = Math.round((counts[j] / maxC) * 170) + 6;
+    const win = j === q.correct ? " win" : "";
+    return `<div class="bar-col a${j}${win}">
+        <div class="bar-count">${counts[j]}</div>
+        <div class="bar a${j}" style="height:${h}px"></div>
+        <div class="bar-shape">${SHAPES[j]}${j === q.correct ? " ✔" : ""}</div>
+      </div>`;
+  }).join("");
+  $("rvOpts").innerHTML = q.opts.map((opt, j) => {
+    if (!opt || !opt.trim()) return "";
+    const cls = j === q.correct ? " correct" : " dim";
+    return `<div class="answer-tile a${j}${cls}"><span class="shape">${SHAPES[j]}</span><span>${esc(opt)}</span></div>`;
+  }).join("");
+}
+
+// ---------- 排行榜 ----------
+function sortedPlayers() {
+  return Object.entries(playersCache)
+    .map(([id, p]) => ({ id, name: p.name, score: p.score || 0, last: p.last || 0 }))
+    .sort((a, b) => b.score - a.score);
+}
+
+function showBoard() {
+  hostState = "board";
+  R.child("meta/status").set("board");
+  const rows = sortedPlayers().slice(0, 8);
+  $("boardList").innerHTML = rows.map((p, i) => `
+    <div class="board-row${i === 0 ? " top1" : ""}" style="animation-delay:${i * 0.08}s">
+      <span class="rank">${i + 1}.</span>
+      <span class="name">${esc(p.name)}</span>
+      ${p.last ? '<span style="color:var(--ok);font-size:0.95rem">+' + p.last + "</span>" : ""}
+      <span class="pts">${p.score}</span>
+    </div>`).join("");
+  $("btnNext").textContent = qIdx + 1 < gameQuestions.length
+    ? "▶ 下一題（" + (qIdx + 2) + " / " + gameQuestions.length + "）"
+    : "🎊 看最終結果";
+  show("view-board");
+}
+
+function nextStep() {
+  if (qIdx + 1 < gameQuestions.length) askQuestion(qIdx + 1);
+  else finish();
+}
+
+// ---------- 結束 ----------
+function finish() {
+  hostState = "final";
+  R.child("meta/status").set("ended");
+  const rows = sortedPlayers();
+  const medals = ["🥇", "🥈", "🥉"];
+  const order = [1, 0, 2]; // 頒獎台順序：第二名、第一名、第三名
+  $("podium").innerHTML = order
+    .filter((r) => rows[r])
+    .map((r) => `
+      <div class="podium-col p${r + 1}">
+        <div class="podium-name">${esc(rows[r].name)}</div>
+        <div class="podium-pts">${rows[r].score} 分</div>
+        <div class="podium-block">${medals[r]}</div>
+      </div>`).join("");
+  $("finalList").innerHTML = rows.slice(3, 10).map((p, i) => `
+    <div class="board-row" style="animation-delay:${i * 0.08}s">
+      <span class="rank">${i + 4}.</span>
+      <span class="name">${esc(p.name)}</span>
+      <span class="pts">${p.score}</span>
+    </div>`).join("");
+  dropConfetti();
+  fanfare();
+  show("view-final");
+}
+
+async function playAgain() {
+  // 保留玩家、分數歸零、回到大廳
+  const updates = { "meta/status": "lobby", "meta/q": null, "meta/reveal": null, answers: null };
+  for (const pidKey of Object.keys(playersCache)) {
+    updates["players/" + pidKey + "/score"] = 0;
+    updates["players/" + pidKey + "/last"] = 0;
+  }
+  await R.update(updates);
+  qIdx = -1;
+  hostState = "lobby";
+  gameQuestions = JSON.parse(JSON.stringify(activeQuestions()));
+  R.child("meta/total").set(gameQuestions.length);
+  renderLobby();
+  show("view-lobby");
+}
+
+async function endAndClean() {
+  await teardownRoom();
+  location.reload();
+}
+
+// 關閉分頁時盡量把房間收掉（不保證成功，僅盡力而為）
+window.addEventListener("beforeunload", () => {
+  if (R && hostState !== "setup") R.remove();
+});
+
+renderEditor();
+</script>
+</body>
+</html>
