@@ -249,7 +249,7 @@ function answer(i) {
   roomRef.child("answers/" + curQIndex + "/" + pid).set({
     choice: i,
     t: Date.now() - qReceivedAt,
-  });
+  }).catch(() => {});   // 已作答過或時間已到，資料庫會拒收
   $("waitEmoji").textContent = "🚀";
   $("waitTitle").textContent = "已送出答案！";
   show("view-wait");

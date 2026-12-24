@@ -1,0 +1,41 @@
+{
+  "rules": {
+    "rooms": {
+      "$room": {
+        ".read": "auth != null && data.child('owner').val() === auth.uid",
+        ".write": "auth != null && (!data.exists() || data.child('owner').val() === auth.uid) && (!newData.exists() || newData.child('owner').val() === auth.uid)",
+        "owner": { ".validate": "auth != null && newData.val() === auth.uid" },
+        "meta": { ".read": true },
+        "state": { ".read": true },
+        "viewers": {
+          "$v": {
+            ".write": "$room.beginsWith('ps_') && root.child('rooms').child($room).child('owner').exists()",
+            ".validate": "newData.val() === true"
+          }
+        },
+        "players": {
+          "$pid": {
+            ".read": true,
+            ".write": "newData.exists() && root.child('rooms').child($room).child('owner').exists() && root.child('rooms').child($room).child('meta/status').val() !== 'ended'",
+            "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 30" },
+            "score": { ".validate": "newData.isNumber() && ((auth != null && root.child('rooms').child($room).child('owner').val() === auth.uid) || (data.exists() ? newData.val() === data.val() : newData.val() === 0))" },
+            "last": { ".validate": "newData.isNumber() && ((auth != null && root.child('rooms').child($room).child('owner').val() === auth.uid) || newData.val() === data.val())" },
+            "joinedAt": { ".validate": "newData.isNumber()" },
+            "$other": { ".validate": false }
+          }
+        },
+        "answers": {
+          "$q": {
+            "$pid": {
+              ".write": "!data.exists() && newData.exists() && root.child('rooms').child($room).child('players').child($pid).exists() && root.child('rooms').child($room).child('meta/status').val() === 'question' && $q === '' + root.child('rooms').child($room).child('meta/q/index').val()",
+              ".validate": "newData.hasChildren(['choice', 't'])",
+              "choice": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3" },
+              "t": { ".validate": "newData.isNumber() && newData.val() >= 0" },
+              "$other": { ".validate": false }
+            }
+          }
+        }
+      }
+    }
+  }
+}

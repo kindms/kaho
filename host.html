@@ -8,6 +8,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
 <script src="firebase-config.js"></script>
 <script src="common.js"></script>
@@ -474,6 +475,7 @@ function changeTheme(t) {
 
 if (sndMuted) $("btnMute").textContent = "🔇 音效關";
 if (!firebaseReady()) $("fbBanner").style.display = "block";
+else hostAuthReady();   // 先確認登入狀態，按「開始」時才能立刻跳出登入視窗
 
 // ============================================================
 // 遊戲主持
@@ -514,6 +516,10 @@ async function startGame() {
   }
   gameQuestions = JSON.parse(JSON.stringify(qs));
 
+  // 房間要綁定主持人的 Google 帳號，別人才不能改分數、刪房間
+  const user = await hostLogin();
+  if (!user) return;
+
   // 產生不重複的 6 位數 PIN
   for (let tries = 0; tries < 8; tries++) {
     const p = String(Math.floor(100000 + Math.random() * 900000));
@@ -524,6 +530,7 @@ async function startGame() {
 
   R = db().ref("rooms/" + pin);
   await R.set({
+    owner: user.uid,
     meta: {
       status: "lobby",
       theme: currentTheme,

@@ -10,6 +10,28 @@ function db() {
   return _db;
 }
 
+// ---------- 主持人登入（學生不用登入） ----------
+let _authReady = null;
+function hostAuthReady() {
+  db();
+  _authReady = _authReady || new Promise((ok) => {
+    const off = firebase.auth().onAuthStateChanged((u) => { off(); ok(u); });
+  });
+  return _authReady;
+}
+
+async function hostLogin() {
+  try {
+    await hostAuthReady();
+    if (firebase.auth().currentUser) return firebase.auth().currentUser;
+    return (await firebase.auth().signInWithPopup(new firebase.auth.GoogleAuthProvider())).user;
+  } catch (e) {
+    if (e.code === "auth/popup-blocked") alert("登入視窗被瀏覽器擋住了，請允許彈出視窗後再按一次。");
+    else if (e.code !== "auth/popup-closed-by-user" && e.code !== "auth/cancelled-popup-request") alert("Google 登入失敗：" + e.message);
+    return null;
+  }
+}
+
 const THEMES = {
   classic: "繽紛紫",
   ocean: "深海藍",

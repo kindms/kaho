@@ -25,24 +25,15 @@
    - ⚠️ 注意是「Realtime Database」，**不是**名字很像的「Cloud Firestore」
    - 位置選 **asia-southeast1（新加坡）** 最近
    - 安全性規則選「**以測試模式啟動**」
-4. 建立後，把規則改成不會過期的版本：切到「**規則 (Rules)**」頁籤，貼上以下內容後按「發布」：
-   ```json
-   {
-     "rules": {
-       "rooms": {
-         ".read": true,
-         ".write": true
-       }
-     }
-   }
-   ```
+4. 建立後，切到「**規則 (Rules)**」頁籤，把本資料夾 **`database.rules.json`** 的內容整份貼上，按「發布」。
+   另外到 **Authentication → 登入方式** 啟用 **Google**，並在「授權網域」加入你的網址。
 5. 回到專案首頁，點 **⚙ 專案設定** → 往下捲到「你的應用程式」→ 點 **`</>`（網頁）** 圖示註冊一個 Web 應用程式（名稱隨意，不用勾選 Hosting）
 6. 畫面會顯示一段 `firebaseConfig = { ... }`，把裡面的值抄到本資料夾的 **`firebase-config.js`**：
    - `apiKey`、`authDomain`、`projectId` 照抄
    - `databaseURL`：如果 config 裡沒有，到 Realtime Database 頁面最上方複製那串網址（長得像 `https://xxx-default-rtdb.asia-southeast1.firebasedatabase.app`）
 7. 存檔、重新整理 `host.html`，黃色警告消失就代表連線成功 🎉
 
-> **安全性說明**：上面的規則是「任何知道網址的人都能讀寫 rooms 底下的資料」。這裡只存題目、暱稱、分數，沒有敏感資料，課堂用途可接受。題目的**正解不會**傳到學生手機（揭曉前資料庫裡也查不到），學生開開發者工具也偷看不到答案。
+> **安全性說明**：開房間的人要先用 Google 登入，房間會綁定這個帳號，只有他能出題、計分、刪房間。學生不用登入，只能加入、每題作答一次，改不了分數，也看不到別人的答案。房間無法被列出，要有 PIN 才進得去。題目的**正解不會**傳到學生手機（揭曉前資料庫裡也查不到）。手機簡報（phone-slides）共用同一份規則。
 
 ## 日常使用流程
 
